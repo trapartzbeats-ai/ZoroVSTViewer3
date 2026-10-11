@@ -1520,6 +1520,7 @@ public:
             mainWindow->setUsingNativeTitleBar(true);
             mainWindow->setIcon(getViewerLogoImage());
             mainWindow->setContentNonOwned(workshop.get(), false);
+            juce::MessageManager::callAsync([w = juce::Component::SafePointer<zoro::ui::Shell>(workshop.get())] { if (w != nullptr) w->restoreLayout(); });
             mainWindow->setResizable(true, false);
             mainWindow->setResizeLimits(900, 560, 10000, 10000);
             {
@@ -1779,6 +1780,7 @@ public:
             workshop->setReviewComponent(std::unique_ptr<juce::Component>(mainComponent.release()));
             workshop->setPresetTarget(instance.get(), pluginName, pluginPath);
             mainWindow->setContentNonOwned(workshop.get(), false);
+            juce::MessageManager::callAsync([w = juce::Component::SafePointer<zoro::ui::Shell>(workshop.get())] { if (w != nullptr) w->restoreLayout(); });
             mainWindow->setResizable(true, false);
             mainWindow->setResizeLimits(900, 560, 10000, 10000);
             mainWindow->centreWithSize(juce::jmax(editorW, 900) + 460 + zoro::ui::Shell::kStripW,
@@ -2059,11 +2061,12 @@ public:
         return juce::var(o);
     }
 
-    juce::Image grabWindow()
+    juce::Image grabWindow(juce::DocumentWindow* window = nullptr)
     {
-        if (mainWindow == nullptr) return {};
+        if (window == nullptr) window = mainWindow.get();
+        if (window == nullptr) return {};
        #if JUCE_WINDOWS
-        if (auto* peer = mainWindow->getPeer())
+        if (auto* peer = window->getPeer())
             if (auto hwnd = static_cast<HWND>(peer->getNativeHandle()))
             {
                 RECT rc{}; GetClientRect(hwnd, &rc);
@@ -2089,7 +2092,7 @@ public:
                 }
             }
        #endif
-        if (auto* c = mainWindow->getContentComponent())
+        if (auto* c = window->getContentComponent())
             return c->createComponentSnapshot(c->getLocalBounds(), true, 1.0f);
         return {};
     }
@@ -2104,7 +2107,33 @@ public:
         }
         if (cmd == "ping") return obj({ { "app", "Zoro VST Viewer 3" }, { "version", getApplicationVersion() }, { "plugin", pluginName }, { "pluginLoaded", mc != nullptr } });
 
-        if (cmd == "section" && workshop != nullptr) { workshop->setSection(static_cast<zoro::ui::Section>(juce::jlimit(0, zoro::ui::kNumSections - 1, (int) a["index"]))); return {}; }
+        if (cmd == "section" && workshop != nullptr)
+        {
+            const auto idx = static_cast<zoro::ui::Section>(juce::jlimit(0, zoro::ui::kNumSections - 1,
+                                                                          a.hasProperty("index") ? (int) a["index"] : (int) workshop->getSection()));
+            const auto action = a["action"].toString();
+            if (action.isEmpty() || action == "show") workshop->setSection(idx);
+            else if (action == "detach")
+            {
+                juce::Rectangle<int> r;
+                if (a.hasProperty("width")) r = { (int) a["x"], (int) a["y"], (int) a["width"], (int) a["height"] };
+                workshop->detachSection(idx, r, (bool) a["fullScreen"]);
+            }
+            else if (action == "dock") workshop->dockSection(idx);
+            else if (action == "resize")
+            {
+                if (auto* w = workshop->windowFor(idx)) w->setBounds((int) a["x"], (int) a["y"], (int) a["width"], (int) a["height"]);
+                else { err = "that section is not in its own window"; return {}; }
+            }
+            else if (action == "fullscreen") workshop->setDetachedFullScreen(idx, (bool) a["on"]);
+            else if (action == "expand") workshop->setExpanded((bool) a["on"]);
+            else if (action == "mainFullScreen")
+            {
+                if (mainWindow != nullptr && mainWindow->isFullScreen() != (bool) a["on"]) workshop->toggleFullScreen();
+            }
+            else if (action != "layout") { err = "section action must be show | detach | dock | resize | fullscreen | expand | mainFullScreen | layout"; return {}; }
+            return workshop->describeLayout();
+        }
         if (cmd == "shootout" && workshop != nullptr)
         {
             auto& so = workshop->getShootout();
@@ -2129,7 +2158,13 @@ public:
         }
         if (cmd == "screenshot")
         {
-            const auto img = grabWindow();
+            juce::DocumentWindow* target = nullptr;
+            if (a.hasProperty("window") && workshop != nullptr)
+            {
+                target = workshop->windowFor(static_cast<zoro::ui::Section>(juce::jlimit(0, zoro::ui::kNumSections - 1, (int) a["window"])));
+                if (target == nullptr) { err = "that section is not in its own window"; return {}; }
+            }
+            const auto img = grabWindow(target);
             if (! img.isValid()) { err = "could not capture the window"; return {}; }
             juce::MemoryOutputStream mos;
             if (! juce::PNGImageFormat().writeImageToStream(img, mos)) { err = "png encode failed"; return {}; }
@@ -2693,23 +2728,29 @@ public:
     void fitWindowToEditor(juce::AudioProcessorEditor* editor)
     {
         if (mainWindow == nullptr || editor == nullptr || workshop == nullptr) return;
-        const int drawerW = workshop->isDrawerOpen() ? zoro::ui::Shell::kDrawerW : zoro::ui::Shell::kStripW;
+        auto* studioWindow = workshop->windowFor(zoro::ui::Section::studio);
+        juce::DocumentWindow* window = studioWindow != nullptr ? studioWindow : static_cast<juce::DocumentWindow*>(mainWindow.get());
+        if (window->isFullScreen()) return;
+        const bool chrome = studioWindow == nullptr && ! workshop->isExpanded();
+        const int drawerW = studioWindow != nullptr || workshop->isExpanded() ? 0
+                          : workshop->isDrawerOpen() ? zoro::ui::Shell::kDrawerW : zoro::ui::Shell::kStripW;
         const int editorW = editor->getWidth(), editorH = editor->getHeight();
         // MainComponent gives the side panel max(360, min(460, width / 3)) of its width.
         int contentW = editorW + 360;
         while (contentW - juce::jmax(360, juce::jmin(460, contentW / 3)) < editorW) contentW += 10;
         const int dock = activeMainComponent != nullptr && activeMainComponent->isDockOpen() ? MainComponent::kDockH : 0;
         int wantW = drawerW + contentW, wantH = juce::jmax(editorH, 600) + MainComponent::kHeaderH + dock
-                                                + zoro::ui::TopBar::kHeight + zoro::ui::TransportBar::kHeight;
-        auto* content = mainWindow->getContentComponent();
+                                                + (studioWindow != nullptr ? zoro::ui::Shell::kDetachedHeaderH : zoro::ui::TopBar::kHeight)
+                                                + (chrome ? zoro::ui::TransportBar::kHeight : 0);
+        auto* content = window->getContentComponent();
         if (content == nullptr) return;
-        const int frameW = mainWindow->getWidth() - content->getWidth(), frameH = mainWindow->getHeight() - content->getHeight();
-        auto area = juce::Desktop::getInstance().getDisplays().getDisplayForRect(mainWindow->getScreenBounds())->userArea;
-        const int newW = juce::jmin(area.getWidth(), juce::jmax(mainWindow->getWidth(), wantW + frameW));
-        const int newH = juce::jmin(area.getHeight(), juce::jmax(mainWindow->getHeight(), wantH + frameH));
-        if (newW == mainWindow->getWidth() && newH == mainWindow->getHeight()) return;
-        auto b = mainWindow->getBounds().withSize(newW, newH);
-        mainWindow->setBounds(b.constrainedWithin(area));
+        const int frameW = window->getWidth() - content->getWidth(), frameH = window->getHeight() - content->getHeight();
+        auto area = juce::Desktop::getInstance().getDisplays().getDisplayForRect(window->getScreenBounds())->userArea;
+        const int newW = juce::jmin(area.getWidth(), juce::jmax(window->getWidth(), wantW + frameW));
+        const int newH = juce::jmin(area.getHeight(), juce::jmax(window->getHeight(), wantH + frameH));
+        if (newW == window->getWidth() && newH == window->getHeight()) return;
+        auto b = window->getBounds().withSize(newW, newH);
+        window->setBounds(b.constrainedWithin(area));
     }
 
     zoro::PluginSlot* liveSlot() const

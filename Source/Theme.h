@@ -60,7 +60,8 @@ inline void drawCard(juce::Graphics& g, juce::Rectangle<int> r, const juce::Stri
 //==============================================================================
 // Vector icons (drawn as paths, so they never depend on a font having the glyph).
 enum class Icon { play, pause, stop, rewind, loop, plus, minus, trash, save, folder, power, link, headphones,
-                  grid, chain, studio, presets, star, starOutline, gear, dice, undo, lock, unlock, ab, arrange, close, waveform, bypass };
+                  grid, chain, studio, presets, star, starOutline, gear, dice, undo, lock, unlock, ab, arrange, close, waveform, bypass,
+                  expand, collapse, detach, dock, fullscreen };
 
 inline juce::Path makeIcon(Icon icon, juce::Rectangle<float> r)
 {
@@ -127,7 +128,8 @@ inline bool iconIsStroked(Icon i)
     {
         case Icon::loop: case Icon::power: case Icon::link: case Icon::headphones: case Icon::gear: case Icon::undo:
         case Icon::lock: case Icon::unlock: case Icon::starOutline: case Icon::save: case Icon::dice: case Icon::ab:
-        case Icon::arrange: case Icon::bypass: return true;
+        case Icon::arrange: case Icon::bypass:
+        case Icon::expand: case Icon::collapse: case Icon::detach: case Icon::dock: case Icon::fullscreen: return true;
         default: return false;
     }
 }
@@ -211,6 +213,54 @@ inline void drawIcon(juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juc
             for (int i = 0; i < 3; ++i)
                 g.drawRoundedRectangle(juce::Rectangle<float>(s * 0.22f, s * 0.22f).withCentre({ c.x + (i - 1) * s * 0.3f, c.y + (i == 1 ? -s * 0.14f : s * 0.14f) }), s * 0.04f, stroke);
             return;
+        case Icon::expand:
+        case Icon::collapse:
+        {
+            // two diagonal arrows: outward = expand, inward = collapse
+            const bool out = icon == Icon::expand;
+            auto arrow = [&](juce::Point<float> tip, juce::Point<float> tail)
+            {
+                g.drawLine({ tail, tip }, stroke);
+                const auto d = (tip - tail) / juce::jmax(0.001f, tip.getDistanceFrom(tail));
+                const juce::Point<float> n(-d.y, d.x);
+                const float h = s * 0.16f;
+                g.drawLine({ tip, tip - d * h + n * h }, stroke);
+                g.drawLine({ tip, tip - d * h - n * h }, stroke);
+            };
+            const juce::Point<float> tr(c.x + s * 0.34f, c.y - s * 0.34f), bl(c.x - s * 0.34f, c.y + s * 0.34f);
+            const juce::Point<float> in1(c.x + s * 0.08f, c.y - s * 0.08f), in2(c.x - s * 0.08f, c.y + s * 0.08f);
+            if (out) { arrow(tr, in1); arrow(bl, in2); }
+            else     { arrow(in1, tr); arrow(in2, bl); }
+            return;
+        }
+        case Icon::detach:
+        case Icon::dock:
+        {
+            // a window with an arrow leaving it (detach) or coming into it (dock)
+            g.drawRoundedRectangle(juce::Rectangle<float>(c.x - s * 0.38f, c.y - s * 0.22f, s * 0.5f, s * 0.6f), s * 0.05f, stroke);
+            const juce::Point<float> a(c.x - s * 0.02f, c.y + s * 0.02f), b(c.x + s * 0.38f, c.y - s * 0.38f);
+            const auto tip = icon == Icon::detach ? b : a, tail = icon == Icon::detach ? a : b;
+            g.drawLine({ tail, tip }, stroke);
+            const auto d = (tip - tail) / tip.getDistanceFrom(tail);
+            const juce::Point<float> n(-d.y, d.x);
+            const float h = s * 0.16f;
+            g.drawLine({ tip, tip - d * h + n * h }, stroke);
+            g.drawLine({ tip, tip - d * h - n * h }, stroke);
+            return;
+        }
+        case Icon::fullscreen:
+        {
+            // four corner brackets
+            const float e = s * 0.38f, l = s * 0.18f;
+            for (int sx : { -1, 1 })
+                for (int sy : { -1, 1 })
+                {
+                    const juce::Point<float> corner(c.x + sx * e, c.y + sy * e);
+                    g.drawLine(corner.x, corner.y, corner.x - sx * l, corner.y, stroke);
+                    g.drawLine(corner.x, corner.y, corner.x, corner.y - sy * l, stroke);
+                }
+            return;
+        }
         case Icon::bypass:
             g.drawLine(c.x - s * 0.36f, c.y + s * 0.1f, c.x - s * 0.1f, c.y + s * 0.1f, stroke);
             g.drawLine(c.x - s * 0.1f, c.y + s * 0.1f, c.x + s * 0.2f, c.y - s * 0.18f, stroke);

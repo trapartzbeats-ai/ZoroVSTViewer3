@@ -9,3 +9,5 @@
 *.suo
 *.VC.db
 .vs/
+/test-runs/
+__pycache__/

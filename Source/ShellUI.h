@@ -40,12 +40,32 @@ public:
         powerButton.onClick = [this] { if (onToggleAudio) onToggleAudio(); };
         addAndMakeVisible(deviceButton);
         deviceButton.onClick = [this] { if (onDevice) onDevice(); };
+        for (auto* b : { &expandButton, &fullButton, &detachButton }) { addAndMakeVisible(b); b->setFramed(false); }
+        expandButton.onClick = [this] { if (onExpand) onExpand(); };
+        fullButton.onClick = [this] { if (onFullScreen) onFullScreen(); };
+        detachButton.onClick = [this] { if (onDetach) onDetach(); };
         setSection(Section::studio);
         startTimerHz(10);
     }
 
     std::function<void(Section)> onSection;
     std::function<void()> onToggleAudio, onDevice, onToggleLibrary;
+    std::function<void()> onExpand, onFullScreen, onDetach;   // act on the current section
+
+    // Reflects the window state: expanded (drawer + transport hidden), full screen, and which
+    // sections live in their own window (bit i = Section i).
+    void setWindowState(bool expanded, bool fullScreen, int detachedMask, bool currentDetached)
+    {
+        expandButton.setIcon(expanded ? Icon::collapse : Icon::expand);
+        expandButton.setToggleState(expanded, juce::dontSendNotification);
+        expandButton.setTooltip(expanded ? "Show the library and transport again (Ctrl+Shift+E)" : "Expand: give this section the whole window (Ctrl+Shift+E)");
+        fullButton.setToggleState(fullScreen, juce::dontSendNotification);
+        detachButton.setIcon(currentDetached ? Icon::dock : Icon::detach);
+        detachButton.setTooltip(currentDetached ? "Dock this section back into the main window (Ctrl+Shift+D)"
+                                                : "Detach this section into its own resizable window (Ctrl+Shift+D)");
+        detached = detachedMask;
+        repaint();
+    }
 
     void setSection(Section s)
     {
@@ -61,7 +81,10 @@ public:
         r.removeFromLeft(brandWidth);
         for (auto* b : sections) { b->setBounds(r.removeFromLeft(textWidth(uiFont(12.0f, true), b->getLabel()) + 52)); r.removeFromLeft(2); }
         deviceButton.setBounds(r.removeFromRight(34)); r.removeFromRight(6);
-        powerButton.setBounds(r.removeFromRight(104)); r.removeFromRight(8);
+        powerButton.setBounds(r.removeFromRight(104)); r.removeFromRight(12);
+        detachButton.setBounds(r.removeFromRight(30)); r.removeFromRight(2);
+        fullButton.setBounds(r.removeFromRight(30)); r.removeFromRight(2);
+        expandButton.setBounds(r.removeFromRight(30)); r.removeFromRight(10);
         chipsArea = r;
     }
 
@@ -125,6 +148,23 @@ private:
     IconButton libButton { Icon::folder, "Plugin library (Ctrl+P)" };
     IconButton powerButton { Icon::power, "Start / stop the audio device", "AUDIO OFF" };
     IconButton deviceButton { Icon::gear, "Audio / MIDI device settings" };
+    IconButton expandButton { Icon::expand, "Expand: give this section the whole window (Ctrl+Shift+E)" };
+    IconButton fullButton { Icon::fullscreen, "Full screen (F11)" };
+    IconButton detachButton { Icon::detach, "Detach this section into its own resizable window (Ctrl+Shift+D)" };
+    int detached = 0;
+
+    // a small badge on the tabs whose section is in its own window
+    void paintOverChildren(juce::Graphics& g) override
+    {
+        for (int i = 0; i < sections.size(); ++i)
+            if (detached & (1 << i))
+            {
+                auto b = sections[i]->getBounds().toFloat();
+                auto badge = juce::Rectangle<float>(b.getRight() - 12.0f, b.getY() + 2.0f, 10.0f, 10.0f);
+                g.setColour(col::bg); g.fillEllipse(badge.expanded(1.5f));
+                drawIcon(g, Icon::detach, badge, col::warn);
+            }
+    }
     juce::Rectangle<int> chipsArea;
     static constexpr int brandWidth = 186;
 };
