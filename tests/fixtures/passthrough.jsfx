@@ -1,0 +1,10 @@
+desc:Zoro VST Viewer JSFX pass-through regression fixture
+in_pin:Left
+in_pin:Right
+out_pin:Left
+out_pin:Right
+slider1:gain=1<0,2,0.01>Gain
+
+@sample
+spl0 *= gain;
+spl1 *= gain;

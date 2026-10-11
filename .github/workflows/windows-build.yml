@@ -1,0 +1,30 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned JUCE
+        shell: pwsh
+        run: |
+          git clone https://github.com/juce-framework/JUCE.git "$env:RUNNER_TEMP/JUCE"
+          git -C "$env:RUNNER_TEMP/JUCE" checkout 501c07674e1ad693085a7e7c398f205c2677f5da
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -A x64 -DJUCE_PATH="$env:RUNNER_TEMP/JUCE"
+      - name: Build
+        run: cmake --build build --config Release --target ZoroVSTViewer3
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package
+        run: cpack --config build/CPackConfig.cmake -C Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZoroVSTViewer3-Windows
+          path: ZoroVSTViewer3-*.zip
+

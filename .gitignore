@@ -1,0 +1,11 @@
+/build/
+/reports/
+/_CPack_Packages/
+/ZoroVSTViewer-*.zip
+*.vst3state
+*.proof.json
+*.png
+*.user
+*.suo
+*.VC.db
+.vs/

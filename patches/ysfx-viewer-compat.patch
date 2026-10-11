@@ -1,0 +1,504 @@
+diff --git a/exports/ysfx.txt b/exports/ysfx.txt
+index 475c5be..5f71d25 100644
+--- a/exports/ysfx.txt
++++ b/exports/ysfx.txt
+@@ -59,6 +59,9 @@ ysfx_send_trigger
+ ysfx_fetch_slider_changes
+ ysfx_fetch_slider_automations
+ ysfx_get_slider_visibility
++ysfx_fetch_slider_changes_word
++ysfx_fetch_slider_automations_word
++ysfx_get_slider_visibility_word
+ ysfx_process_float
+ ysfx_process_double
+ ysfx_load_state
+diff --git a/include/ysfx.h b/include/ysfx.h
+index d6fdce7..b2cc958 100644
+--- a/include/ysfx.h
++++ b/include/ysfx.h
+@@ -49,7 +49,7 @@ extern "C" {
+ typedef double ysfx_real;
+ 
+ enum {
+-    ysfx_max_sliders = 64,
++    ysfx_max_sliders = 256,
+     ysfx_max_channels = 64,
+     ysfx_max_midi_buses = 16,
+     ysfx_max_triggers = 10,
+@@ -277,6 +277,10 @@ YSFX_API uint64_t ysfx_fetch_slider_changes(ysfx_t *fx);
+ YSFX_API uint64_t ysfx_fetch_slider_automations(ysfx_t *fx);
+ // get a bit mask of sliders currently visible
+ YSFX_API uint64_t ysfx_get_slider_visibility(ysfx_t *fx);
++// Extended 256-slider masks, exposed as four 64-bit words.
++YSFX_API uint64_t ysfx_fetch_slider_changes_word(ysfx_t *fx, uint32_t word);
++YSFX_API uint64_t ysfx_fetch_slider_automations_word(ysfx_t *fx, uint32_t word);
++YSFX_API uint64_t ysfx_get_slider_visibility_word(ysfx_t *fx, uint32_t word);
+ 
+ // process a cycle in 32-bit float
+ YSFX_API void ysfx_process_float(ysfx_t *fx, const float *const *ins, float *const *outs, uint32_t num_ins, uint32_t num_outs, uint32_t num_frames);
+diff --git a/plugin/parameter.cpp b/plugin/parameter.cpp
+index 03b134b..7f31688 100644
+--- a/plugin/parameter.cpp
++++ b/plugin/parameter.cpp
+@@ -41,6 +41,13 @@ bool YsfxParameter::existsAsSlider() const
+     return ysfx_slider_exists(m_fx.get(), (uint32_t)m_sliderIndex);
+ }
+ 
++juce::String YsfxParameter::getName(int maximumStringLength) const
++{
++    const auto* sourceName = ysfx_slider_get_name(m_fx.get(), (uint32_t)m_sliderIndex);
++    const juce::String sliderName = sourceName != nullptr ? juce::String::fromUTF8(sourceName) : juce::String();
++    return (sliderName.isNotEmpty() ? sliderName : name).substring(0, maximumStringLength);
++}
++
+ juce::CharPointer_UTF8 YsfxParameter::getSliderName() const
+ {
+     return juce::CharPointer_UTF8{ysfx_slider_get_name(m_fx.get(), (uint32_t)m_sliderIndex)};
+diff --git a/plugin/parameter.h b/plugin/parameter.h
+index 8b98ed1..58b0417 100644
+--- a/plugin/parameter.h
++++ b/plugin/parameter.h
+@@ -37,6 +37,7 @@ public:
+     float convertFromYsfxValue(ysfx_real actualValue) const;
+ 
+     const juce::NormalisableRange<float> &getNormalisableRange() const override { return m_range; }
++    juce::String getName(int maximumStringLength) const override;
+     float getValue() const override;
+     void setValue(float newValue) override;
+     float getDefaultValue() const override;
+diff --git a/plugin/processor.cpp b/plugin/processor.cpp
+index f984463..b57e2f1 100644
+--- a/plugin/processor.cpp
++++ b/plugin/processor.cpp
+@@ -33,7 +33,7 @@ struct YsfxProcessor::Impl : public juce::AudioProcessorListener {
+     ysfx_u m_fx;
+     ysfx_time_info_t m_timeInfo{};
+     int m_sliderParamOffset = 0;
+-    ysfx::sync_bitset64 m_sliderParametersChanged;
++    ysfx::sync_bitset256 m_sliderParametersChanged;
+     YsfxInfo::Ptr m_info{new YsfxInfo};
+ 
+     //==========================================================================
+@@ -72,20 +72,20 @@ struct YsfxProcessor::Impl : public juce::AudioProcessorListener {
+ 
+     LoadRequest::Ptr m_loadRequest;
+     PresetRequest::Ptr m_presetRequest;
+-    ysfx::sync_bitset64 m_sliderParamsToNotify;
++    ysfx::sync_bitset256 m_sliderParamsToNotify;
+ 
+     //==========================================================================
+     class SliderNotificationUpdater : public juce::AsyncUpdater {
+     public:
+         explicit SliderNotificationUpdater(Impl *impl) : m_impl{impl} {}
+-        void addSlidersToNotify(uint64_t mask) { m_sliderMask.fetch_or(mask); }
++        void addSlidersToNotify(uint32_t word, uint64_t mask) { m_sliderMask.fetchOrWord(word, mask); }
+ 
+     protected:
+         void handleAsyncUpdate() override;
+ 
+     private:
+         Impl *m_impl = nullptr;
+-        ysfx::sync_bitset64 m_sliderMask;
++        ysfx::sync_bitset256 m_sliderMask;
+     };
+ 
+     std::unique_ptr<SliderNotificationUpdater> m_sliderNotificationUpdater;
+@@ -98,7 +98,7 @@ struct YsfxProcessor::Impl : public juce::AudioProcessorListener {
+         void wakeUp();
+     private:
+         void run();
+-        void processSliderNotifications(uint64_t sliderMask);
++        void processSliderNotifications(uint32_t word, uint64_t sliderMask);
+         void processLoadRequest(LoadRequest &req);
+         void processPresetRequest(PresetRequest &req);
+         Impl *m_impl = nullptr;
+@@ -118,6 +118,7 @@ struct YsfxProcessor::Impl : public juce::AudioProcessorListener {
+ YsfxProcessor::YsfxProcessor()
+     : AudioProcessor(BusesProperties()
+                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
++                     .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
+                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+     m_impl(new Impl)
+ {
+@@ -228,12 +229,10 @@ void YsfxProcessor::Impl::processBlockGenerically(const void *inputs[], void *ou
+ {
+     ysfx_t *fx = m_fx.get();
+ 
+-    uint64_t sliderParametersChanged = m_sliderParametersChanged.exchange(0);
+-    if (sliderParametersChanged) {
+-        for (int i = 0; i < ysfx_max_sliders; ++i) {
+-            if (sliderParametersChanged & ((uint64_t)1 << i))
+-                syncParameterToSlider(i);
+-        }
++    for (uint32_t word = 0; word < 4; ++word) {
++        uint64_t changed = m_sliderParametersChanged.exchangeWord(word, 0);
++        for (uint32_t bit = 0; bit < 64; ++bit)
++            if (changed & (uint64_t{1} << bit)) syncParameterToSlider((int)(word * 64 + bit));
+     }
+ 
+     updateTimeInfo();
+@@ -436,7 +435,8 @@ void YsfxProcessor::setStateInformation(const void *data, int sizeInBytes)
+ //==============================================================================
+ bool YsfxProcessor::isBusesLayoutSupported(const BusesLayout &layout) const
+ {
+-    int numInputs = layout.getMainInputChannels();
++    int numInputs = 0;
++    for (const auto& bus : layout.inputBuses) numInputs += bus.size();
+     int numOutputs = layout.getMainOutputChannels();
+ 
+     if (numInputs > ysfx_max_channels || numOutputs > ysfx_max_channels)
+@@ -475,20 +475,22 @@ void YsfxProcessor::Impl::processSliderChanges()
+ 
+     if ((0)) {
+         // this automates according to ysfx change bits (eg. sliderchange)
+-        uint64_t changed = ysfx_fetch_slider_changes(fx);
+-        uint64_t automated = ysfx_fetch_slider_automations(fx);
+-
+-        if (changed|automated) {
++        bool any = false;
++        for (uint32_t word = 0; word < 4; ++word) {
++            uint64_t changed = ysfx_fetch_slider_changes_word(fx, word);
++            uint64_t automated = ysfx_fetch_slider_automations_word(fx, word);
++            if (changed | automated) { m_sliderParamsToNotify.fetchOrWord(word, changed | automated); any = true; }
++        }
++        if (any) {
+             //NOTE: it should avoid recording an automation point in case of
+             //  `changed` only, but I don't know how to implement this
+-            m_sliderParamsToNotify.fetch_or(changed|automated);
+             m_background->wakeUp();
+         }
+     }
+     else {
+         // this automates whenever we detect a value change
+         // it seems that Reaper acts like this (?)
+-        uint64_t changed = 0;
++        bool changed = false;
+ 
+         for (int i = 0; i < ysfx_max_sliders; ++i) {
+             YsfxParameter *param = m_self->getYsfxParameter(i);
+@@ -496,14 +498,13 @@ void YsfxProcessor::Impl::processSliderChanges()
+                 float normValue = param->convertFromYsfxValue(ysfx_slider_get_value(fx, (uint32_t)i));
+                 if (param->getValue() != normValue) {
+                     param->setValue(normValue);
+-                    changed |= uint64_t{1} << i;
++                    m_sliderParamsToNotify.set((uint32_t)i), changed = true;
+                 }
+             }
+         }
+ 
+         // this will sync parameters later (on message thread)
+         if (changed) {
+-            m_sliderParamsToNotify.fetch_or(changed);
+             m_background->wakeUp();
+         }
+     }
+@@ -525,6 +526,10 @@ void YsfxProcessor::Impl::processLatency()
+ void YsfxProcessor::Impl::updateTimeInfo()
+ {
+     juce::AudioPlayHead *playHead = m_self->getPlayHead();
++    if (playHead == nullptr) {
++        m_timeInfo.playback_state = ysfx_playback_paused;
++        return;
++    }
+ 
+     juce::Optional<juce::AudioPlayHead::PositionInfo> cpi = playHead->getPosition();
+     if (!cpi)
+@@ -591,7 +596,7 @@ void YsfxProcessor::Impl::syncSliderToParameter(int index, bool notify)
+             param->setValueNotifyingHost(normValue);
+         else {
+             param->setValue(normValue);
+-            m_sliderParamsToNotify.fetch_or((uint64_t)1 << index);
++            m_sliderParamsToNotify.set((uint32_t)index);
+         }
+     }
+ }
+@@ -657,7 +662,7 @@ void YsfxProcessor::Impl::installNewFx(YsfxInfo::Ptr info)
+     syncSlidersToParameters(notify);
+ 
+     // notify parameters later, on the message thread
+-    m_sliderParamsToNotify.store(~(uint64_t)0);
++    for (uint32_t word = 0; word < 4; ++word) m_sliderParamsToNotify.storeWord(word, ~uint64_t{0});
+     m_background->wakeUp();
+ }
+ 
+@@ -673,17 +678,18 @@ void YsfxProcessor::Impl::loadNewPreset(const ysfx_preset_t &preset)
+     syncSlidersToParameters(notify);
+ 
+     // notify parameters later, on the message thread
+-    m_sliderParamsToNotify.store(~(uint64_t)0);
++    for (uint32_t word = 0; word < 4; ++word) m_sliderParamsToNotify.storeWord(word, ~uint64_t{0});
+     m_background->wakeUp();
+ }
+ 
+ //==============================================================================
+ void YsfxProcessor::Impl::SliderNotificationUpdater::handleAsyncUpdate()
+ {
+-    uint64_t sliderMask = m_sliderMask.exchange(0);
+-
+     for (int i = 0; i < ysfx_max_sliders; ++i) {
+-        if (sliderMask & (uint64_t{1} << i)) {
++        uint32_t word = (uint32_t)i / 64;
++        uint64_t sliderMask = m_sliderMask.loadWord(word);
++        if (sliderMask & (uint64_t{1} << (i % 64))) {
++            m_sliderMask.storeWord(word, sliderMask & ~(uint64_t{1} << (i % 64)));
+             YsfxParameter *param = m_impl->m_self->getYsfxParameter(i);
+             param->sendValueChangedMessageToListeners(param->getValue());
+         }
+@@ -713,8 +719,9 @@ void YsfxProcessor::Impl::Background::wakeUp()
+ void YsfxProcessor::Impl::Background::run()
+ {
+     while (m_sema.wait(), m_running.load(std::memory_order_relaxed)) {
+-        if (uint64_t sliderMask = m_impl->m_sliderParamsToNotify.exchange(0))
+-            processSliderNotifications(sliderMask);
++        for (uint32_t word = 0; word < 4; ++word)
++            if (uint64_t sliderMask = m_impl->m_sliderParamsToNotify.exchangeWord(word, 0))
++                processSliderNotifications(word, sliderMask);
+         if (LoadRequest::Ptr loadRequest = std::atomic_exchange(&m_impl->m_loadRequest, LoadRequest::Ptr{}))
+             processLoadRequest(*loadRequest);
+         if (PresetRequest::Ptr presetRequest = std::atomic_exchange(&m_impl->m_presetRequest, PresetRequest::Ptr{}))
+@@ -722,12 +729,12 @@ void YsfxProcessor::Impl::Background::run()
+     }
+ }
+ 
+-void YsfxProcessor::Impl::Background::processSliderNotifications(uint64_t sliderMask)
++void YsfxProcessor::Impl::Background::processSliderNotifications(uint32_t word, uint64_t sliderMask)
+ {
+     Impl *impl = this->m_impl;
+     Impl::SliderNotificationUpdater *updater = impl->m_sliderNotificationUpdater.get();
+ 
+-    updater->addSlidersToNotify(sliderMask);
++    updater->addSlidersToNotify(word, sliderMask);
+     updater->triggerAsyncUpdate();
+ }
+ 
+@@ -766,7 +773,7 @@ void YsfxProcessor::Impl::audioProcessorParameterChanged(AudioProcessor *process
+ 
+     int sliderIndex = parameterIndex - m_sliderParamOffset;
+     if (sliderIndex >= 0 && sliderIndex < ysfx_max_sliders)
+-        m_sliderParametersChanged.fetch_or((uint64_t)1 << sliderIndex);
++        m_sliderParametersChanged.set((uint32_t)sliderIndex);
+ }
+ 
+ void YsfxProcessor::Impl::audioProcessorChanged(AudioProcessor *processor, const ChangeDetails &details)
+diff --git a/plugin/utility/sync_bitset.hpp b/plugin/utility/sync_bitset.hpp
+index 064c4b1..b24d1da 100644
+--- a/plugin/utility/sync_bitset.hpp
++++ b/plugin/utility/sync_bitset.hpp
+@@ -19,6 +19,7 @@
+ #include <type_traits>
+ #include <atomic>
+ #include <cstdint>
++#include <array>
+ 
+ namespace ysfx {
+ 
+@@ -166,4 +167,15 @@ private:
+     std::atomic<uint32_t> hibits_{0};
+ };
+ 
++class sync_bitset256 {
++public:
++    uint64_t loadWord(uint32_t word) const { return word < 4 ? words_[word].load(std::memory_order_relaxed) : 0; }
++    uint64_t exchangeWord(uint32_t word, uint64_t value) { return word < 4 ? words_[word].exchange(value, std::memory_order_relaxed) : 0; }
++    void storeWord(uint32_t word, uint64_t value) { if (word < 4) words_[word].store(value, std::memory_order_relaxed); }
++    void fetchOrWord(uint32_t word, uint64_t value) { if (word < 4) words_[word].fetch_or(value, std::memory_order_relaxed); }
++    void set(uint32_t index) { if (index < 256) words_[index / 64].fetch_or(uint64_t{1} << (index % 64), std::memory_order_relaxed); }
++private:
++    std::array<std::atomic<uint64_t>, 4> words_{};
++};
++
+ } // namespace ysfx
+diff --git a/sources/utility/sync_bitset.hpp b/sources/utility/sync_bitset.hpp
+index 064c4b1..7038a4b 100644
+--- a/sources/utility/sync_bitset.hpp
++++ b/sources/utility/sync_bitset.hpp
+@@ -19,6 +19,7 @@
+ #include <type_traits>
+ #include <atomic>
+ #include <cstdint>
++#include <array>
+ 
+ namespace ysfx {
+ 
+@@ -166,4 +167,19 @@ private:
+     std::atomic<uint32_t> hibits_{0};
+ };
+ 
++// A 256-bit lock-free mask used for JSFX slider state. Public legacy APIs
++// continue to expose their original low 64-bit view.
++class sync_bitset256 {
++public:
++    void set(uint32_t index) { if (index < 256) words_[index / 64].fetch_or(uint64_t{1} << (index % 64), std::memory_order_relaxed); }
++    bool test(uint32_t index) const { return index < 256 && (words_[index / 64].load(std::memory_order_relaxed) & (uint64_t{1} << (index % 64))); }
++    uint64_t loadWord(uint32_t word) const { return word < 4 ? words_[word].load(std::memory_order_relaxed) : 0; }
++    uint64_t exchangeWord(uint32_t word, uint64_t value) { return word < 4 ? words_[word].exchange(value, std::memory_order_relaxed) : 0; }
++    void storeWord(uint32_t word, uint64_t value) { if (word < 4) words_[word].store(value, std::memory_order_relaxed); }
++    void fetchOrWord(uint32_t word, uint64_t value) { if (word < 4) words_[word].fetch_or(value, std::memory_order_relaxed); }
++    void storeAll(uint64_t value) { for (auto &word : words_) word.store(value, std::memory_order_relaxed); }
++private:
++    std::array<std::atomic<uint64_t>, 4> words_{};
++};
++
+ } // namespace ysfx
+diff --git a/sources/ysfx.cpp b/sources/ysfx.cpp
+index 3249355..62ec17e 100644
+--- a/sources/ysfx.cpp
++++ b/sources/ysfx.cpp
+@@ -942,8 +942,8 @@ void ysfx_first_init(ysfx_t *fx)
+     assert(fx->code.compiled);
+     assert(fx->is_freshly_compiled);
+ 
+-    fx->slider.automate_mask.store(0);
+-    fx->slider.change_mask.store(0);
++    fx->slider.automate_mask.storeAll(0);
++    fx->slider.change_mask.storeAll(0);
+     ysfx_update_slider_visibility_mask(fx);
+ }
+ 
+@@ -976,12 +976,16 @@ bool ysfx_get_pdc_midi(ysfx_t *fx)
+ 
+ void ysfx_update_slider_visibility_mask(ysfx_t *fx)
+ {
+-    uint64_t visible = 0;
++    fx->slider.visible_mask.storeAll(0);
+     for (uint32_t i = 0; i < ysfx_max_sliders; ++i) {
+         ysfx_slider_t &slider = fx->source.main->header.sliders[i];
+-        visible |= (uint64_t)slider.initially_visible << i;
++        if (slider.initially_visible) fx->slider.visible_mask.set(i);
++        else {
++            uint32_t word = i / 64;
++            uint64_t value = fx->slider.visible_mask.loadWord(word) & ~(uint64_t{1} << (i % 64));
++            fx->slider.visible_mask.storeWord(word, value);
++        }
+     }
+-    fx->slider.visible_mask.store(visible);
+ }
+ 
+ void ysfx_set_time_info(ysfx_t *fx, const ysfx_time_info_t *info)
+@@ -1041,19 +1045,23 @@ bool ysfx_send_trigger(ysfx_t *fx, uint32_t index)
+ 
+ uint64_t ysfx_fetch_slider_changes(ysfx_t *fx)
+ {
+-    return fx->slider.change_mask.exchange(0);
++    return fx->slider.change_mask.exchangeWord(0, 0);
+ }
+ 
+ uint64_t ysfx_fetch_slider_automations(ysfx_t *fx)
+ {
+-    return fx->slider.automate_mask.exchange(0);
++    return fx->slider.automate_mask.exchangeWord(0, 0);
+ }
+ 
+ uint64_t ysfx_get_slider_visibility(ysfx_t *fx)
+ {
+-    return fx->slider.visible_mask.load();
++    return fx->slider.visible_mask.loadWord(0);
+ }
+ 
++uint64_t ysfx_fetch_slider_changes_word(ysfx_t *fx, uint32_t word) { return fx->slider.change_mask.exchangeWord(word, 0); }
++uint64_t ysfx_fetch_slider_automations_word(ysfx_t *fx, uint32_t word) { return fx->slider.automate_mask.exchangeWord(word, 0); }
++uint64_t ysfx_get_slider_visibility_word(ysfx_t *fx, uint32_t word) { return fx->slider.visible_mask.loadWord(word); }
++
+ template <class Real>
+ void ysfx_process_generic(ysfx_t *fx, const Real *const *ins, Real *const *outs, uint32_t num_ins, uint32_t num_outs, uint32_t num_frames)
+ {
+diff --git a/sources/ysfx.hpp b/sources/ysfx.hpp
+index 94ae5fd..c96c246 100644
+--- a/sources/ysfx.hpp
++++ b/sources/ysfx.hpp
+@@ -144,9 +144,9 @@ struct ysfx_s {
+ 
+     // Slider
+     struct {
+-        ysfx::sync_bitset64 automate_mask;
+-        ysfx::sync_bitset64 change_mask;
+-        ysfx::sync_bitset64 visible_mask;
++        ysfx::sync_bitset256 automate_mask;
++        ysfx::sync_bitset256 change_mask;
++        ysfx::sync_bitset256 visible_mask;
+     } slider;
+ 
+     // Triggers
+diff --git a/sources/ysfx_api_reaper.cpp b/sources/ysfx_api_reaper.cpp
+index 2fdcb72..c949af6 100644
+--- a/sources/ysfx_api_reaper.cpp
++++ b/sources/ysfx_api_reaper.cpp
+@@ -75,14 +75,14 @@ static EEL_F NSEEL_CGEN_CALL ysfx_api_slider_automate(void *opaque, EEL_F *mask_
+     ysfx_t *fx = REAPER_GET_INTERFACE(opaque);
+     uint32_t slider = ysfx_get_slider_of_var(fx, mask_or_slider_);
+ 
+-    uint64_t mask;
+-    if (slider < ysfx_max_sliders)
+-        mask = (uint64_t)1 << slider;
+-    else
+-        mask = ysfx_eel_round<uint64_t>(std::fabs(*mask_or_slider_));
+-
+-    fx->slider.automate_mask |= mask;
+-    fx->slider.change_mask |= mask;
++    if (slider < ysfx_max_sliders) {
++        fx->slider.automate_mask.set(slider);
++        fx->slider.change_mask.set(slider);
++    } else {
++        uint64_t mask = ysfx_eel_round<uint64_t>(std::fabs(*mask_or_slider_));
++        fx->slider.automate_mask.fetchOrWord(0, mask);
++        fx->slider.change_mask.fetchOrWord(0, mask);
++    }
+     return 0;
+ }
+ 
+@@ -93,13 +93,10 @@ static EEL_F NSEEL_CGEN_CALL ysfx_api_sliderchange(void *opaque, EEL_F *mask_or_
+     ysfx_t *fx = REAPER_GET_INTERFACE(opaque);
+     uint32_t slider = ysfx_get_slider_of_var(fx, mask_or_slider_);
+ 
+-    uint64_t mask;
+     if (slider < ysfx_max_sliders)
+-        mask = (uint64_t)1 << slider;
++        fx->slider.change_mask.set(slider);
+     else
+-        mask = ysfx_eel_round<uint64_t>(std::fabs(*mask_or_slider_));
+-
+-    fx->slider.change_mask |= mask;
++        fx->slider.change_mask.fetchOrWord(0, ysfx_eel_round<uint64_t>(std::fabs(*mask_or_slider_)));
+     return 0;
+ }
+ 
+@@ -110,24 +107,30 @@ static EEL_F NSEEL_CGEN_CALL ysfx_api_slider_show(void *opaque, EEL_F *mask_or_s
+     ysfx_t *fx = REAPER_GET_INTERFACE(opaque);
+     uint32_t slider = ysfx_get_slider_of_var(fx, mask_or_slider_);
+ 
+-    uint64_t mask;
+-    if (slider < ysfx_max_sliders)
+-        mask = (uint64_t)1 << slider;
+-    else
+-        mask = ysfx_eel_round<uint64_t>(std::fabs(*mask_or_slider_));
++    uint64_t mask = slider < 64 ? (uint64_t{1} << slider) : ysfx_eel_round<uint64_t>(std::fabs(*mask_or_slider_));
+ 
+     if (*value_ >= (EEL_F)+0.5) {
+         // show
+-        fx->slider.visible_mask |= mask;
++        if (slider < ysfx_max_sliders) fx->slider.visible_mask.set(slider);
++        else fx->slider.visible_mask.fetchOrWord(0, mask);
+     }
+     else if (*value_ >= (EEL_F)-0.5) {
+         // hide
+-        mask = ~mask;
+-        fx->slider.visible_mask &= mask;
++        if (slider < ysfx_max_sliders) {
++            uint32_t word = slider / 64;
++            fx->slider.visible_mask.storeWord(word, fx->slider.visible_mask.loadWord(word) & ~(uint64_t{1} << (slider % 64)));
++        } else {
++            fx->slider.visible_mask.storeWord(0, fx->slider.visible_mask.loadWord(0) & ~mask);
++        }
+     }
+     else {
+         // toggle
+-        mask = fx->slider.visible_mask.fetch_xor(mask) ^ mask;
++        if (slider < ysfx_max_sliders) {
++            uint32_t word = slider / 64;
++            fx->slider.visible_mask.storeWord(word, fx->slider.visible_mask.loadWord(word) ^ (uint64_t{1} << (slider % 64)));
++        } else {
++            fx->slider.visible_mask.storeWord(0, fx->slider.visible_mask.loadWord(0) ^ mask);
++        }
+     }
+ 
+     return (EEL_F)mask;
