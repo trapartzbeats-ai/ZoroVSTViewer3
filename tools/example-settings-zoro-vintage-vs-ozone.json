@@ -1,0 +1,15 @@
+[
+ {"label": "thr -2 (Tube, char 2, ceil 0)",  "set": {"Threshold": 0.9667, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.2}},
+ {"label": "thr -4",  "set": {"Threshold": 0.9333, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.2}},
+ {"label": "thr -6",  "set": {"Threshold": 0.9, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.2}},
+ {"label": "thr -8",  "set": {"Threshold": 0.8667, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.2}},
+ {"label": "thr -10", "set": {"Threshold": 0.8333, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.2}},
+ {"label": "thr -12", "set": {"Threshold": 0.8, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.2}},
+ {"label": "thr -14", "set": {"Threshold": 0.7667, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.2}},
+ {"label": "thr -8 Analog", "set": {"Threshold": 0.8667, "Ceiling": 1.0, "Mode": 0.0, "Character": 0.2}},
+ {"label": "thr -8 Modern", "set": {"Threshold": 0.8667, "Ceiling": 1.0, "Mode": 1.0, "Character": 0.2}},
+ {"label": "thr -8 Tube char 0", "set": {"Threshold": 0.8667, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.0}},
+ {"label": "thr -8 Tube char 5", "set": {"Threshold": 0.8667, "Ceiling": 1.0, "Mode": 0.5, "Character": 0.5}},
+ {"label": "thr -8 Tube char 10", "set": {"Threshold": 0.8667, "Ceiling": 1.0, "Mode": 0.5, "Character": 1.0}},
+ {"label": "thr -8 ceil -1", "set": {"Threshold": 0.8667, "Ceiling": 0.9583, "Mode": 0.5, "Character": 0.2}}
+]

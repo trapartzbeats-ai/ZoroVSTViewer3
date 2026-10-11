@@ -1,0 +1,15 @@
+[
+ {"label": "default (thr -2, ceil 0, char 2)", "set": {}},
+ {"label": "thr -4",  "set": {"VLIM: Threshold": 0.8}},
+ {"label": "thr -6",  "set": {"VLIM: Threshold": 0.7}},
+ {"label": "thr -8",  "set": {"VLIM: Threshold": 0.6}},
+ {"label": "thr -10", "set": {"VLIM: Threshold": 0.5}},
+ {"label": "thr -12", "set": {"VLIM: Threshold": 0.4}},
+ {"label": "thr -14", "set": {"VLIM: Threshold": 0.3}},
+ {"label": "thr -8 Analog", "set": {"VLIM: Threshold": 0.6, "VLIM: Tube Type": 0.0}},
+ {"label": "thr -8 Modern", "set": {"VLIM: Threshold": 0.6, "VLIM: Tube Type": 1.0}},
+ {"label": "thr -8 Tube char 0", "set": {"VLIM: Threshold": 0.6, "VLIM: Character": 0.0}},
+ {"label": "thr -8 Tube char 5", "set": {"VLIM: Threshold": 0.6, "VLIM: Character": 0.5}},
+ {"label": "thr -8 Tube char 10", "set": {"VLIM: Threshold": 0.6, "VLIM: Character": 1.0}},
+ {"label": "thr -8 ceil -1", "set": {"VLIM: Threshold": 0.6, "VLIM: Ceiling": 0.95}}
+]
