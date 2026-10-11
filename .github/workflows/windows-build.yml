@@ -13,10 +13,10 @@ jobs:
         shell: pwsh
         run: |
           git clone https://github.com/juce-framework/JUCE.git "$env:RUNNER_TEMP/JUCE"
-          git -C "$env:RUNNER_TEMP/JUCE" checkout 501c07674e1ad693085a7e7c398f205c2677f5da
+          git -C "$env:RUNNER_TEMP/JUCE" checkout 29396c22c93392d6738e021b83196283d6e4d850   # JUCE 8.0.12, same as local
       - name: Configure
         shell: pwsh
-        run: cmake -S . -B build -A x64 -DJUCE_PATH="$env:RUNNER_TEMP/JUCE"
+        run: cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DJUCE_PATH="$env:RUNNER_TEMP/JUCE"   # YSFX needs CMAKE_BUILD_TYPE; RMT core is OFF on CI (no OurPlugins checkout)
       - name: Build
         run: cmake --build build --config Release --target ZoroVSTViewer3
       - name: Test
