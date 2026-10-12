@@ -104,8 +104,9 @@ try:
         if ref is None: ref = rec
         rec["params_changed_vs_first"] = sum(1 for a, b in zip(prm, ref["params"]) if abs(a - b) > 0.02)
         call("preset", index=str((pi + 1) % len(names))); call("preset", index=str(pi))
+        rec["live_state"] = nm.strip().lower() == "current"      # a "Current" slot is the live state, not a preset: it cannot be reloaded
         rec["repeatable"] = all(abs(a - b) < 1e-4 for a, b in zip(prm, read_params()))
-        if not rec["repeatable"]: problem("program %s is not repeatable" % nm)
+        if not rec["repeatable"] and not rec["live_state"]: problem("program %s is not repeatable" % nm)
         if rec["nonfinite"]: problem("program %s produced non-finite samples" % nm)
         if args_dna := A.dna_presets:
             r, e = call("dna", action="run", plugin="focused")
@@ -124,7 +125,21 @@ try:
         twins = [(a["name"], b["name"]) for i, a in enumerate(audit) for b in audit[i + 1:]
                  if abs(a["gain_lu"] - b["gain_lu"]) < 0.3 and abs(a["crest_change"] - b["crest_change"]) < 0.3 and a["shape_vs"][b["index"]] < 0.3]
         LOG["program_twins"] = twins
-        for tw in twins: problem("programs sound the same on this track: %s / %s" % tw)
+        # IDENTICAL SETTINGS are a real problem (a preset that is only a name). Sounding the same on this track is only a warning:
+        # level / crest / spectrum shape cannot see differences in release or timing (Zoro Limiter's Hard Edge vs Transparent Peak).
+        keep = [i for i, nm in enumerate(pnames) if nm.lower() != "program"]
+        # (the live "Current" slot is skipped: it holds whatever state the plugin was in, which is often one of the programs)
+        same = [(a["name"], b["name"]) for i, a in enumerate(audit) for b in audit[i + 1:]
+                if not a.get("live_state") and not b.get("live_state") and all(abs(a["params"][k] - b["params"][k]) < 1e-3 for k in keep)]
+        for a in audit:
+            if a.get("live_state"):
+                for b in audit:
+                    if b is not a and all(abs(a["params"][k] - b["params"][k]) < 1e-3 for k in keep):
+                        LOG.setdefault("notes", []).append("the plugin's start-up state equals the program '%s'" % b["name"])
+        LOG["program_identical_settings"] = same
+        for tw in same: problem("programs have IDENTICAL settings (a preset that is only a name): %s / %s" % tw)
+        LOG["warnings"] = ["programs sound the same on this track (check timing / release by ear or a recovery test): %s / %s" % tw for tw in twins if tw not in same]
+        for w in LOG["warnings"]: print("WARNING:", w)
     for i in range(n): call("parameter", index=i, value=base[i])
     shot("03-programs-done")
 

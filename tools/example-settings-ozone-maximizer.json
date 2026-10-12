@@ -1,0 +1,13 @@
+[
+ {"label": "gain 0 dB, ceil -1 (Character 5)", "set": {"MAX: Input Gain": 0.0, "MAX: Output Level": 0.95}},
+ {"label": "gain 2 dB",  "set": {"MAX: Input Gain": 0.1, "MAX: Output Level": 0.95}},
+ {"label": "gain 4 dB",  "set": {"MAX: Input Gain": 0.2, "MAX: Output Level": 0.95}},
+ {"label": "gain 6 dB",  "set": {"MAX: Input Gain": 0.3, "MAX: Output Level": 0.95}},
+ {"label": "gain 8 dB",  "set": {"MAX: Input Gain": 0.4, "MAX: Output Level": 0.95}},
+ {"label": "gain 10 dB", "set": {"MAX: Input Gain": 0.5, "MAX: Output Level": 0.95}},
+ {"label": "gain 6 Character 0 (fast)", "set": {"MAX: Input Gain": 0.3, "MAX: Output Level": 0.95, "MAX: Character": 0.0}},
+ {"label": "gain 6 Character 10 (slow)", "set": {"MAX: Input Gain": 0.3, "MAX: Output Level": 0.95, "MAX: Character": 1.0}},
+ {"label": "gain 6 ceil -0.3", "set": {"MAX: Input Gain": 0.3, "MAX: Output Level": 0.985}},
+ {"label": "gain 6 ceil -2", "set": {"MAX: Input Gain": 0.3, "MAX: Output Level": 0.9}},
+ {"label": "gain 6 ceil -3", "set": {"MAX: Input Gain": 0.3, "MAX: Output Level": 0.85}}
+]

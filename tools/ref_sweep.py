@@ -1,5 +1,5 @@
 """Reference study: measure a plugin's loudness/crest/true-peak behaviour LIVE on real music, settings by settings.
-usage: ref_sweep.py <tag> <plugin.vst3> <settings.json> [outputDb]
+usage: ref_sweep.py <tag> <plugin.vst3> <settings.json> [outputDb] [inputDb]
 settings.json = [{"label": "...", "set": {"Param Name": normalizedValue, ...}}, ...]
 Writes test-runs/ref-<tag>.json. Output is audible at outputDb (default -12), the same slice every time."""
 import socket, json, time, subprocess, os, sys, math
@@ -7,7 +7,7 @@ EXE = r"D:\Projects\ZoroVSTViewer3\build\ZoroVSTViewer3_artefacts\Release\Zoro V
 TAG, PLUGIN, SETFILE = sys.argv[1], sys.argv[2], sys.argv[3]
 OUTDB = float(sys.argv[4]) if len(sys.argv) > 4 else -12.0
 PORT = 47630 + (abs(hash(TAG)) % 20)
-POS = 100.0; INDB = -6.0; TRACK = "6166e07e98fb"
+POS = 100.0; INDB = float(sys.argv[5]) if len(sys.argv) > 5 else -6.0; TRACK = "6166e07e98fb"   # inputDb 0 = a hot master (peaks at 0 dBFS): use it for limiters
 OUT = r"D:\Projects\ZoroVSTViewer3\test-runs"
 def call(cmd, **a):
     s = socket.create_connection(("127.0.0.1", PORT), timeout=120)
