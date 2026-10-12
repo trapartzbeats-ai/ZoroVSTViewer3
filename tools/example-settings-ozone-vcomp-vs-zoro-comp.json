@@ -1,0 +1,11 @@
+[
+ {"label": "A thr-30 3.2:1 att10 rel95  (Zoro Vocal Tidy group)", "set": {"VCOMP: Stereo/Main Threshold": 0.5, "VCOMP: Stereo/Main Ratio": 0.1158, "VCOMP: Stereo/Main Attack": 0.0991, "VCOMP: Stereo/Main Release": 0.5417, "VCOMP: Stereo/Main Auto Gain": 0.0}},
+ {"label": "B thr-26 5.2:1 att32 rel150 (Zoro Drum Punch group)", "set": {"VCOMP: Stereo/Main Threshold": 0.5667, "VCOMP: Stereo/Main Ratio": 0.2211, "VCOMP: Stereo/Main Attack": 0.3193, "VCOMP: Stereo/Main Release": 1.0, "VCOMP: Stereo/Main Auto Gain": 0.0}},
+ {"label": "C thr-17 5.5:1 att3 rel75   (Zoro Bass Even group)", "set": {"VCOMP: Stereo/Main Threshold": 0.7167, "VCOMP: Stereo/Main Ratio": 0.2368, "VCOMP: Stereo/Main Attack": 0.029, "VCOMP: Stereo/Main Release": 0.375, "VCOMP: Stereo/Main Auto Gain": 0.0}},
+ {"label": "A Sharp", "set": {"VCOMP: Stereo/Main Threshold": 0.5, "VCOMP: Stereo/Main Ratio": 0.1158, "VCOMP: Stereo/Main Attack": 0.0991, "VCOMP: Stereo/Main Release": 0.5417, "VCOMP: Stereo/Main Auto Gain": 0.0, "VCOMP: Stereo/Main Mode": 0.0}},
+ {"label": "A Smooth", "set": {"VCOMP: Stereo/Main Threshold": 0.5, "VCOMP: Stereo/Main Ratio": 0.1158, "VCOMP: Stereo/Main Attack": 0.0991, "VCOMP: Stereo/Main Release": 0.5417, "VCOMP: Stereo/Main Auto Gain": 0.0, "VCOMP: Stereo/Main Mode": 1.0}},
+ {"label": "A + Auto Gain on", "set": {"VCOMP: Stereo/Main Threshold": 0.5, "VCOMP: Stereo/Main Ratio": 0.1158, "VCOMP: Stereo/Main Attack": 0.0991, "VCOMP: Stereo/Main Release": 0.5417, "VCOMP: Stereo/Main Auto Gain": 1.0}},
+ {"label": "thr-30 3.2:1 att1 rel95 (fast attack)", "set": {"VCOMP: Stereo/Main Threshold": 0.5, "VCOMP: Stereo/Main Ratio": 0.1158, "VCOMP: Stereo/Main Attack": 0.0, "VCOMP: Stereo/Main Release": 0.5417, "VCOMP: Stereo/Main Auto Gain": 0.0}},
+ {"label": "thr-30 3.2:1 att50 rel95 (slow attack)", "set": {"VCOMP: Stereo/Main Threshold": 0.5, "VCOMP: Stereo/Main Ratio": 0.1158, "VCOMP: Stereo/Main Attack": 0.5, "VCOMP: Stereo/Main Release": 0.5417, "VCOMP: Stereo/Main Auto Gain": 0.0}},
+ {"label": "thr-20 2:1 att20 rel90 (gentle)", "set": {"VCOMP: Stereo/Main Threshold": 0.6667, "VCOMP: Stereo/Main Ratio": 0.0526, "VCOMP: Stereo/Main Attack": 0.2, "VCOMP: Stereo/Main Release": 0.5, "VCOMP: Stereo/Main Auto Gain": 0.0}}
+]
