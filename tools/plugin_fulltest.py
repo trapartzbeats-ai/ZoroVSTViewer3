@@ -26,7 +26,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("plugin"); ap.add_argument("--track", default=DEFAULT_TRACK); ap.add_argument("--out")
 ap.add_argument("--partner"); ap.add_argument("--input-db", type=float, default=-6.0); ap.add_argument("--output-db", type=float, default=-6.0)
 ap.add_argument("--slice", type=float, default=100.0); ap.add_argument("--stress", type=float, default=25.0)
-ap.add_argument("--dna-presets", action="store_true"); ap.add_argument("--cleanup", action="store_true")
+ap.add_argument("--dna-presets", action="store_true"); ap.add_argument("--lra-seconds", type=float, default=0.0, help="play each program this long and record the loudness range (LU) in / out: the right metric for levellers and slow gain riding (crest cannot see them)"); ap.add_argument("--cleanup", action="store_true")
 ap.add_argument("--port", type=int, default=47660)
 A = ap.parse_args()
 NAME = os.path.splitext(os.path.basename(A.plugin))[0]
@@ -93,14 +93,15 @@ try:
     audit = []; ref = None
     for pi, nm in enumerate(names):
         call("preset", index=str(pi)); transport(seek=A.slice); time.sleep(0.8)
-        call("play", reset=True); time.sleep(4.0)
+        call("play", reset=True); time.sleep(max(4.0, A.lra_seconds))
         st = call("state")[0]["report"]; prm = read_params()
         rec = {"index": pi, "name": nm, "params": prm,
                "gain_lu": st["output"]["lufs_integrated"] - st["input"]["lufs_integrated"],
                "crest_change": st["output"]["crest_db"] - st["input"]["crest_db"],
                "out_lufs": st["output"]["lufs_integrated"], "peak": st["output"]["peak_db"], "true_peak": st["output"]["true_peak_db"],
                "spectrum": st["spectrum_third_octave"]["output_db"], "latency": st["timing"]["latency_samples"],
-               "nonfinite": st["output"]["non_finite_samples"]}
+               "nonfinite": st["output"]["non_finite_samples"],
+               "lra_in": st["input"].get("loudness_range_lu"), "lra_out": st["output"].get("loudness_range_lu")}
         if ref is None: ref = rec
         rec["params_changed_vs_first"] = sum(1 for a, b in zip(prm, ref["params"]) if abs(a - b) > 0.02)
         call("preset", index=str((pi + 1) % len(names))); call("preset", index=str(pi))
