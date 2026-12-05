@@ -2061,7 +2061,7 @@ public:
         return juce::var(o);
     }
 
-    juce::Image grabWindow(juce::DocumentWindow* window = nullptr)
+    juce::Image grabWindow(juce::DocumentWindow* window = nullptr, bool fast = false)
     {
         if (window == nullptr) window = mainWindow.get();
         if (window == nullptr) return {};
@@ -2084,17 +2084,42 @@ public:
                         bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
                         juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
                         GetDIBits(mem, bmp, 0, (UINT) h, bd.data, &bi, DIB_RGB_COLORS);
-                        for (int y = 0; y < h; ++y)
-                            for (int x = 0; x < w; ++x) { auto c = bd.getPixelColour(x, y); bd.setPixelColour(x, y, c.withAlpha(1.0f)); }
+                        if (! fast)
+                            for (int y = 0; y < h; ++y)
+                                for (int x = 0; x < w; ++x) { auto c = bd.getPixelColour(x, y); bd.setPixelColour(x, y, c.withAlpha(1.0f)); }
                     }
                     SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(nullptr, screen);
-                    if (ok && imageHasVisualContent(img)) return img;
+                    if (ok && (fast || imageHasVisualContent(img))) return img;
                 }
             }
        #endif
         if (auto* c = window->getContentComponent())
             return c->createComponentSnapshot(c->getLocalBounds(), true, 1.0f);
         return {};
+    }
+
+    // Fast grab of one native child window (the plugin editor): PrintWindow renders it even when other windows cover it.
+    juce::Image grabChild(HWND hwnd, UINT flags = 3)
+    {
+        RECT rc{}; GetClientRect(hwnd, &rc);
+        const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+        if (w <= 0 || h <= 0) return {};
+        HDC screen = GetDC(nullptr); HDC mem = CreateCompatibleDC(screen);
+        HBITMAP bmp = CreateCompatibleBitmap(screen, w, h);
+        auto old = SelectObject(mem, bmp);
+        BOOL ok;
+        if (flags == 0) { HDC wd = GetDC(hwnd); ok = BitBlt(mem, 0, 0, w, h, wd, 0, 0, SRCCOPY | CAPTUREBLT); ReleaseDC(hwnd, wd); }   // 0 = plain copy of the window DC (fast, needs the window to be visible)
+        else ok = PrintWindow(hwnd, mem, flags);
+        juce::Image img(juce::Image::ARGB, w, h, false);
+        if (ok)
+        {
+            BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+            juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
+            GetDIBits(mem, bmp, 0, (UINT) h, bd.data, &bi, DIB_RGB_COLORS);
+        }
+        SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem); ReleaseDC(nullptr, screen);
+        return ok ? img : juce::Image();
     }
 
     juce::var handleControl(const juce::String& cmd, const juce::var& a, juce::String& err)
@@ -2206,6 +2231,129 @@ public:
             const PluginEntry entry = *hit;
             openInWorkshop(entry);
             return obj({ { "opened", pluginName }, { "path", pluginPath }, { "loaded", activeMainComponent != nullptr } });
+        }
+
+        if (cmd == "front")   // keep the viewer above everything (used while a screen recording is running)
+        {
+            if (activeMainComponent != nullptr)
+                if (auto* top = activeMainComponent->getTopLevelComponent()) { top->setAlwaysOnTop(true); top->toFront(true); }
+            return obj({ { "front", true } });
+        }
+        // ---- video + audio recording of the plugin editor (remote): {action:"start", file, target:1, gainDb} / {action:"stop"} ----
+        // The audio tap is post output-gain; gainDb (default = minus the output level) brings a quietly monitored take back to a normal level in the file.
+        if (cmd == "record")
+        {
+            ensureSession(false);
+            const auto action = a["action"].toString();
+            if (action == "start")
+            {
+                if (remoteRecorder.isRecording() || ! remoteDone.load()) { err = "already recording"; return {}; }
+                if (! remotePaths.valid()) remotePaths = zoro::findTempoBinaries();
+                if (activeMainComponent != nullptr)   // filming the screen: the viewer must be in front of everything
+                    if (auto* top = activeMainComponent->getTopLevelComponent()) { top->setAlwaysOnTop(true); top->toFront(true); }
+                const auto bounds = callbacks.onRecordRegion ? callbacks.onRecordRegion(a.hasProperty("target") ? (int) a["target"] : 1) : juce::Rectangle<int>();
+                const juce::File file(a["file"].toString());
+                if (bounds.isEmpty() || file == juce::File()) { err = "no recording region or file"; return {}; }
+                const float gainDb = a.hasProperty("gainDb") ? (float) (double) a["gainDb"] : -session->source.outputGainDb.load();
+                remoteGain = juce::Decibels::decibelsToGain(juce::jlimit(-12.0f, 60.0f, gainDb));
+                remoteScratch.setSize(2, 16384, false, true, true);
+                juce::String e;
+                // audioOnly: write the (boosted) output audio as raw s16le stereo to `file` and report the editor's PHYSICAL screen region, so an external tool (ffmpeg gdigrab) can film it
+                remoteAudioOnly = a.hasProperty("audioOnly") && (bool) a["audioOnly"];
+                if (a.hasProperty("framesDir"))   // window-independent filming: PrintWindow frames of the editor area, written as numbered JPEGs
+                {
+                    const juce::File dir(a["framesDir"].toString()); dir.createDirectory();
+                    for (auto& old : dir.findChildFiles(juce::File::findFiles, false, "*.jpg")) old.deleteFile();
+                    if (! remotePcm.open(file)) { err = "cannot create " + file.getFullPathName(); return {}; }
+                    remoteAudioOnly = true; remoteDone = false; remoteFrameDir = dir; remoteFrameCount = 0;
+                    auto phys = juce::Desktop::getInstance().getDisplays().logicalToPhysical(bounds);
+                    if (mainWindow != nullptr && mainWindow->getPeer() != nullptr)
+                    {
+                        POINT o { 0, 0 }; ClientToScreen(static_cast<HWND>(mainWindow->getPeer()->getNativeHandle()), &o);
+                        phys = phys.translated(-o.x, -o.y);
+                    }
+                    remoteCrop = juce::Rectangle<int>(phys.getX(), phys.getY(), phys.getWidth() & ~1, phys.getHeight() & ~1);
+                    session->source.setOutputTap([this](const juce::AudioBuffer<float>& b, int n)
+                    {
+                        const int m = juce::jmin(n, remoteScratch.getNumSamples());
+                        for (int c = 0; c < 2; ++c) remoteScratch.copyFrom(c, 0, b, juce::jmin(c, b.getNumChannels() - 1), 0, m);
+                        remoteScratch.applyGain(0, m, remoteGain);
+                        remotePcm.push(remoteScratch, m);
+                    });
+                    remoteEditorHwnd = nullptr; remotePrintFlags = a.hasProperty("printFlags") ? (int) a["printFlags"] : 3;
+                    if (mainWindow != nullptr && mainWindow->getPeer() != nullptr)
+                    {
+                        struct Find { juce::Rectangle<int> want; HWND best = nullptr; int bestErr = 1 << 30; POINT origin {}; } f;
+                        f.want = remoteCrop; ClientToScreen(static_cast<HWND>(mainWindow->getPeer()->getNativeHandle()), &f.origin);
+                        EnumChildWindows(static_cast<HWND>(mainWindow->getPeer()->getNativeHandle()), [](HWND w, LPARAM lp) -> BOOL
+                        {
+                            auto& F = *reinterpret_cast<Find*>(lp); RECT r{}; GetWindowRect(w, &r);
+                            const int err = std::abs((r.left - F.origin.x) - F.want.getX()) + std::abs((r.top - F.origin.y) - F.want.getY())
+                                          + std::abs((r.right - r.left) - F.want.getWidth()) + std::abs((r.bottom - r.top) - F.want.getHeight());
+                            if (IsWindowVisible(w) && err < F.bestErr) { F.bestErr = err; F.best = w; }
+                            return TRUE;
+                        }, reinterpret_cast<LPARAM>(&f));
+                        if (f.bestErr <= 8) remoteEditorHwnd = f.best;
+                    }
+                    remoteFrameStartMs = juce::Time::getMillisecondCounterHiRes();
+                    remoteFrameTimer.fn = [this]
+                    {
+                        juce::Image img; juce::Rectangle<int> r;
+                        if (remoteEditorHwnd != nullptr) { img = grabChild(static_cast<HWND>(remoteEditorHwnd), (UINT) remotePrintFlags); r = img.getBounds(); }
+                        else { img = grabWindow(nullptr, true); r = remoteCrop.getIntersection(img.getBounds()); }
+                        if (! img.isValid() || r.isEmpty()) return;
+                        const int idx = remoteFrameCount++;
+                        auto copy = img.getClippedImage(r).createCopy();
+                        const auto file = remoteFrameDir.getChildFile("f" + juce::String(idx).paddedLeft('0', 6) + ".jpg");
+                        remoteWriters.addJob([copy, file] { juce::JPEGImageFormat jpg; jpg.setQuality(0.88f); juce::FileOutputStream out(file); if (out.openedOk()) jpg.writeImageToStream(copy, out); });
+                    };
+                    remoteFrameTimer.startTimerHz(24);
+                    return obj({ { "recording", true }, { "w", remoteCrop.getWidth() }, { "h", remoteCrop.getHeight() }, { "rate", session->getDeviceRate() } });
+                }
+                if (remoteAudioOnly)
+                {
+                    if (! remotePcm.open(file)) { err = "cannot create " + file.getFullPathName(); return {}; }
+                    remoteDone = false;
+                    session->source.setOutputTap([this](const juce::AudioBuffer<float>& b, int n)
+                    {
+                        const int m = juce::jmin(n, remoteScratch.getNumSamples());
+                        for (int c = 0; c < 2; ++c) remoteScratch.copyFrom(c, 0, b, juce::jmin(c, b.getNumChannels() - 1), 0, m);
+                        remoteScratch.applyGain(0, m, remoteGain);
+                        remotePcm.push(remoteScratch, m);
+                    });
+                    const auto phys = juce::Desktop::getInstance().getDisplays().logicalToPhysical(bounds);
+                    return obj({ { "recording", true }, { "x", phys.getX() }, { "y", phys.getY() }, { "w", phys.getWidth() & ~1 }, { "h", phys.getHeight() & ~1 },
+                                 { "rate", session->getDeviceRate() } });
+                }
+                if (! remoteRecorder.start(bounds, file, session->getDeviceRate(), 30, remotePaths, e)) { err = e.isEmpty() ? "record start failed" : e; return {}; }
+                session->source.setOutputTap([this](const juce::AudioBuffer<float>& b, int n)
+                {
+                    const int m = juce::jmin(n, remoteScratch.getNumSamples());
+                    for (int c = 0; c < 2; ++c) remoteScratch.copyFrom(c, 0, b, juce::jmin(c, b.getNumChannels() - 1), 0, m);
+                    remoteScratch.applyGain(0, m, remoteGain);
+                    remoteRecorder.pushAudio(remoteScratch, m);
+                });
+                return obj({ { "recording", true }, { "x", bounds.getX() }, { "y", bounds.getY() }, { "w", bounds.getWidth() }, { "h", bounds.getHeight() } });
+            }
+            if (action == "stop")   // finalising the MP4 can take a while: do it off the UI thread, poll with "status"
+            {
+                session->source.setOutputTap(nullptr);
+                const double secs = remoteRecorder.elapsedSeconds();
+                remoteDone = false; remoteOk = false;
+                if (remoteFrameTimer.isTimerRunning())
+                {
+                    remoteFrameTimer.stopTimer(); remoteWriters.removeAllJobs(false, 20000);
+                    const double sec = (juce::Time::getMillisecondCounterHiRes() - remoteFrameStartMs) / 1000.0;
+                    remotePcm.close(); remoteOk = true; remoteDone = true;
+                    return obj({ { "stopping", false }, { "frames", remoteFrameCount }, { "seconds", sec } });
+                }
+                if (remoteAudioOnly) { remotePcm.close(); remoteOk = true; remoteDone = true; return obj({ { "stopping", false }, { "seconds", secs } }); }
+                juce::Thread::launch([this] { remoteOk = remoteRecorder.stop(); remoteDone = true; });
+                return obj({ { "stopping", true }, { "seconds", secs } });
+            }
+            if (action == "status")
+                return obj({ { "done", remoteDone.load() }, { "ok", remoteOk.load() }, { "file", remoteRecorder.getOutput().getFullPathName() }, { "status", remoteRecorder.getStatus() } });
+            err = "record action must be start | stop | status"; return {};
         }
 
         // ---- v3: transport / test tracks / chain ------------------------------------------------
@@ -4424,6 +4572,8 @@ private:
     MainComponent* activeMainComponent = nullptr;
     std::unique_ptr<zoro::ui::Shell> workshop;   // v3 shell (top bar, sections, transport)
     std::unique_ptr<zoro::ControlServer> controlServer;
+    zoro::ScreenRecorder remoteRecorder; zoro::RecorderPaths remotePaths; juce::AudioBuffer<float> remoteScratch; float remoteGain = 1.0f; std::atomic<bool> remoteDone { true }, remoteOk { false }; zoro::PcmSideWriter remotePcm; bool remoteAudioOnly = false; juce::File remoteFrameDir; int remoteFrameCount = 0; double remoteFrameStartMs = 0; juce::Rectangle<int> remoteCrop; void* remoteEditorHwnd = nullptr; int remotePrintFlags = 3; juce::ThreadPool remoteWriters { 3 };
+    struct FnTimer : juce::Timer { std::function<void()> fn; void timerCallback() override { if (fn) fn(); } } remoteFrameTimer;
     int controlPort = 0;
     PluginLibrary library;
     std::unique_ptr<SignalTimer> signalTimer;
